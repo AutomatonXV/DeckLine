@@ -1,0 +1,34 @@
+{
+  "name": "ygo-deck-builder",
+  "version": "1.0.0",
+  "description": "A Yu-Gi-Oh! deck shopping assistant for TCGplayer",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "dist": "electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^44.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.deckline.ygobuilder",
+    "productName": "Deckline",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "Icon.png",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}
