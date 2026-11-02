@@ -211,6 +211,13 @@
           element.addEventListener('click', () => select(id, `${zone}:${index}`));
           element.addEventListener('dblclick', () => removeCard(zone, index));
           element.addEventListener('contextmenu', (event) => { event.preventDefault(); removeCard(zone, index); });
+          const del = h('button', {
+            class: 'card-delete', type: 'button', text: '✕', title: 'Remove from deck', 'aria-label': `Remove ${card.name} from deck`,
+            draggable: false,
+            onclick: (event) => { event.stopPropagation(); removeCard(zone, index); }
+          });
+          del.addEventListener('dblclick', (event) => event.stopPropagation());
+          element.append(del);
           grid.append(element);
         });
         const section = h('div', { class: `zone zone-${zone}`, dataset: { zone } },

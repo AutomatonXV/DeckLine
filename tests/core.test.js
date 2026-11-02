@@ -118,3 +118,23 @@ test('seller tenure filter ignores unknown tenure but enforces known tenure', ()
   assert.equal(plans[0].sellers.length, 1);
   assert.equal(plans[0].sellers[0].seller, 'A');
 });
+
+test('blacklisted sellers are never used and favorites lead non-cheapest plans', () => {
+  const Market = require('../src/market.js');
+  const offer = (seller, name, price) => ({ name, seller, price, quantity: 3, rating: 99, sales: 20000, productUrl: `u-${name}` });
+  const offers = [
+    offer('Cheap', 'Kuriboh', 1), offer('Cheap', 'Sangan', 1),
+    offer('Fav', 'Kuriboh', 1.5), offer('Fav', 'Sangan', 1.5)
+  ];
+  const requests = [{ name: 'Kuriboh', quantity: 1 }, { name: 'Sangan', quantity: 1 }];
+  const base = { rating: 95, sales: 10000, cardPrice: 10, budget: 300, wiggleRoom: 2 };
+
+  const blocked = Market.calculateSellerPlans(requests, offers, { ...base, blacklistedSellers: ['cheap'] });
+  assert.ok(blocked.every((plan) => plan.sellers.every((seller) => seller.seller !== 'Cheap')));
+
+  const plans = Market.calculateSellerPlans(requests, offers, { ...base, favoriteSellers: ['FAV'] });
+  assert.equal(plans[0].label, 'CHEAPEST PLAN');
+  assert.equal(plans[0].sellers[0].seller, 'Cheap');
+  const consolidated = plans.find((plan) => plan.label === 'MOST CARDS PER SELLER');
+  assert.equal(consolidated.sellers[0].seller, 'Fav');
+});

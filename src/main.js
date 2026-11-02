@@ -33,8 +33,17 @@ const DEFAULT_SETTINGS = {
   rating: 95,
   sales: 10000,
   wiggleRoom: 2,
-  considerInventory: true
+  considerInventory: true,
+  favoriteSellers: [],
+  blacklistedSellers: []
 };
+
+function cleanSellerList(value) {
+  if (!Array.isArray(value)) return [];
+  const names = value.filter((name) => typeof name === 'string').map((name) => name.trim().slice(0, 100)).filter(Boolean);
+  const seen = new Set();
+  return names.filter((name) => !seen.has(name.toLowerCase()) && seen.add(name.toLowerCase())).slice(0, 500);
+}
 
 function resolveCardId(id) {
   return cardsById.get(id) || null;
@@ -184,8 +193,13 @@ ipcMain.handle('store:save-settings', (_event, settings) => {
   if (!settings || typeof settings !== 'object') throw new Error('Invalid settings.');
   const merged = { ...DEFAULT_SETTINGS, ...stores.settings.read() };
   for (const key of Object.keys(DEFAULT_SETTINGS)) {
-    if (typeof settings[key] === typeof DEFAULT_SETTINGS[key]) merged[key] = settings[key];
+    if (Array.isArray(DEFAULT_SETTINGS[key])) {
+      if (Array.isArray(settings[key])) merged[key] = cleanSellerList(settings[key]);
+    } else if (typeof settings[key] === typeof DEFAULT_SETTINGS[key]) merged[key] = settings[key];
   }
+  // A seller cannot be both a favorite and blacklisted; the blacklist wins.
+  const blocked = new Set(merged.blacklistedSellers.map((name) => name.toLowerCase()));
+  merged.favoriteSellers = merged.favoriteSellers.filter((name) => !blocked.has(name.toLowerCase()));
   stores.settings.write(merged);
   return merged;
 });

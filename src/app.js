@@ -118,6 +118,28 @@
       };
     });
 
+    const sellerLists = [
+      { key: 'favoriteSellers', title: 'Favorite sellers', empty: 'No favorite sellers. Star a seller in a seller plan.' },
+      { key: 'blacklistedSellers', title: 'Blocked sellers', empty: 'No blocked sellers. Block a seller in a seller plan.' }
+    ].map((list) => {
+      draft[list.key] = [...(draft[list.key] || [])];
+      const box = h('div', { class: 'setting-block' });
+      const redraw = () => {
+        box.replaceChildren(h('div', { class: 'setting-label' }, h('label', { text: list.title })));
+        if (!draft[list.key].length) box.append(h('div', { class: 'modal-text small', text: list.empty }));
+        for (const name of draft[list.key]) {
+          box.append(h('div', { class: 'seller-item' },
+            h('span', { text: name }),
+            h('button', {
+              class: 'button small', type: 'button', text: 'Remove', 'aria-label': `Remove ${name}`,
+              onclick: () => { draft[list.key] = draft[list.key].filter((entry) => entry !== name); redraw(); }
+            })));
+        }
+      };
+      redraw();
+      return box;
+    });
+
     const cached = h('span', { class: 'modal-text small', text: 'Counting cached images…' });
     window.deckline.cachedImageCount()
       .then((count) => { cached.textContent = `${count.toLocaleString()} of ${App.cards.length.toLocaleString()} card images are saved on this computer.`; })
@@ -135,6 +157,7 @@
         download,
         h('div', { class: 'settings-divider', text: 'SELLER PREFERENCES' }),
         rows.map((entry) => entry.row),
+        sellerLists,
         h('div', { class: 'settings-caveat', text: 'Positive-rating and completed-sales filters apply to the public listing data. TCGplayer Direct is always excluded as the seller.' }),
         h('div', { class: 'modal-actions' },
           h('button', {
@@ -153,6 +176,8 @@
               try {
                 const patch = {};
                 for (const slider of SLIDERS) patch[slider.key] = draft[slider.key];
+                patch.favoriteSellers = draft.favoriteSellers;
+                patch.blacklistedSellers = draft.blacklistedSellers;
                 await saveSettings(patch);
                 toast('Preferences saved on this device.');
                 modal.close();

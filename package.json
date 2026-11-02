@@ -1,13 +1,14 @@
 {
   "name": "ygo-deck-builder",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A Yu-Gi-Oh! deck shopping assistant for TCGplayer",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
     "dev": "electron .",
     "test": "node --test",
-    "dist": "electron-builder --win nsis"
+    "dist": "electron-builder --win nsis",
+    "build": "electron-builder --win nsis"
   },
   "devDependencies": {
     "electron": "^44.0.0",

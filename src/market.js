@@ -107,8 +107,10 @@ function calculateSellerPlan(requests, offers, preferences = {}, strategy = {}) 
   const configuredWiggleRoom = Number(preferences.wiggleRoom ?? 2);
   const wiggleRoom = Number.isFinite(configuredWiggleRoom) ? Math.max(1, configuredWiggleRoom) : 2;
   const sellers = new Map();
-  const excluded = { direct: 0, price: 0, rating: 0, sales: 0, tenure: 0 };
+  const excluded = { direct: 0, price: 0, rating: 0, sales: 0, tenure: 0, blacklisted: 0 };
   const seen = new Set();
+  const blacklist = sellerNameSet(preferences.blacklistedSellers);
+  const favorites = sellerNameSet(preferences.favoriteSellers);
 
   for (const offer of offers) {
     const cardKey = normalizeMarketName(offer.name);
@@ -118,6 +120,10 @@ function calculateSellerPlan(requests, offers, preferences = {}, strategy = {}) 
     if (!needs.has(cardKey) || !seller || !Number.isFinite(price) || price < 0 || !Number.isSafeInteger(quantity) || quantity < 1) continue;
     if (/^tcgplayer\s+direct$/i.test(seller)) {
       excluded.direct += 1;
+      continue;
+    }
+    if (blacklist.has(normalizeSellerName(seller))) {
+      excluded.blacklisted += 1;
       continue;
     }
     if (price > maxPrice) {
@@ -228,6 +234,12 @@ function calculateSellerPlan(requests, offers, preferences = {}, strategy = {}) 
     let chosen = !selected.length && strategy.seedSeller
       ? candidates.find((candidate) => candidate.seller === strategy.seedSeller)
       : null;
+    if (!chosen && strategy.favorites) {
+      // Favorite sellers go first: the one covering the most cards, then the most copies, then the lowest price.
+      chosen = candidates
+        .filter((candidate) => favorites.has(normalizeSellerName(candidate.seller)))
+        .sort((a, b) => b.coverage - a.coverage || b.quantityCoverage - a.quantityCoverage || a.estimate - b.estimate || a.seller.localeCompare(b.seller))[0] || null;
+    }
     if (!chosen) {
       if (strategy.mode === 'price') {
         candidates.sort((a, b) => a.estimate - b.estimate || b.coverage - a.coverage || a.seller.localeCompare(b.seller));
@@ -315,8 +327,21 @@ function calculateSellerPlan(requests, offers, preferences = {}, strategy = {}) 
   };
 }
 
+function normalizeSellerName(name) {
+  return String(name || '').trim().toLocaleLowerCase();
+}
+
+function sellerNameSet(list) {
+  return new Set((Array.isArray(list) ? list : []).map(normalizeSellerName).filter(Boolean));
+}
+
 function calculateSellerPlans(requests, offers, preferences = {}, maxPlans = 8) {
   const strategies = [{ mode: 'coverage' }, { mode: 'quantity' }, { mode: 'price' }];
+  const blacklist = sellerNameSet(preferences.blacklistedSellers);
+  const favorites = sellerNameSet(preferences.favoriteSellers);
+  const favoriteStrategies = favorites.size
+    ? [{ mode: 'coverage', favorites: true }, { mode: 'quantity', favorites: true }, { mode: 'price', favorites: true }]
+    : [];
   const needs = new Set(requests.map((request) => normalizeMarketName(request.name)));
   const maxPrice = Number(preferences.cardPrice) === 10 ? Infinity : Number(preferences.cardPrice ?? 10);
   const minimumRating = Number(preferences.rating ?? 90);
@@ -327,6 +352,7 @@ function calculateSellerPlans(requests, offers, preferences = {}, maxPlans = 8) 
     const seller = String(offer.seller || '').trim();
     const cardKey = normalizeMarketName(offer.name);
     if (!seller || !needs.has(cardKey) || /^tcgplayer\s+direct$/i.test(seller)
+      || blacklist.has(normalizeSellerName(seller))
       || Number(offer.price) > maxPrice
       || !Number.isFinite(Number(offer.rating)) || Number(offer.rating) < minimumRating
       || !Number.isFinite(Number(offer.sales)) || Number(offer.sales) < minimumSales
@@ -344,7 +370,7 @@ function calculateSellerPlans(requests, offers, preferences = {}, maxPlans = 8) 
   }
 
   const uniquePlans = new Map();
-  for (const strategy of strategies) {
+  for (const strategy of [...strategies, ...favoriteStrategies]) {
     const plan = calculateSellerPlan(requests, offers, preferences, strategy);
     const signature = plan.sellers.map((seller) => {
       const items = seller.items
@@ -353,16 +379,21 @@ function calculateSellerPlans(requests, offers, preferences = {}, maxPlans = 8) 
         .join(',');
       return `${normalizeMarketName(seller.seller)}[${items}]`;
     }).sort().join('|');
-    if (!uniquePlans.has(signature)) uniquePlans.set(signature, { ...plan, signature });
+    const favoriteQuantity = plan.sellers
+      .filter((seller) => favorites.has(normalizeSellerName(seller.seller)))
+      .reduce((sum, seller) => sum + seller.items.reduce((count, item) => count + item.quantity, 0), 0);
+    if (!uniquePlans.has(signature)) uniquePlans.set(signature, { ...plan, signature, favoriteQuantity, favoritePlan: Boolean(strategy.favorites) });
   }
 
   const alternatives = Array.from(uniquePlans.values());
   const unfilledQuantity = (plan) => plan.unfilled.reduce((sum, item) => sum + item.quantity, 0);
-  const cheapest = [...alternatives].sort((left, right) => unfilledQuantity(left) - unfilledQuantity(right)
+  // The cheapest plan ignores favorite sellers so it stays purely price-driven.
+  const cheapest = [...alternatives.filter((plan) => !plan.favoritePlan)].sort((left, right) => unfilledQuantity(left) - unfilledQuantity(right)
     || left.total - right.total
     || left.sellers.length - right.sellers.length)[0];
   const mostConsolidated = [...alternatives].sort((left, right) => unfilledQuantity(left) - unfilledQuantity(right)
     || left.sellers.length - right.sellers.length
+    || right.favoriteQuantity - left.favoriteQuantity
     || right.filledQuantity - left.filledQuantity
     || left.total - right.total)[0];
   const ordered = [];
@@ -373,6 +404,7 @@ function calculateSellerPlans(requests, offers, preferences = {}, maxPlans = 8) 
   const remaining = alternatives
     .filter((plan) => plan.signature !== cheapest?.signature && plan.signature !== mostConsolidated?.signature)
     .sort((left, right) => unfilledQuantity(left) - unfilledQuantity(right)
+      || right.favoriteQuantity - left.favoriteQuantity
       || left.sellers.length - right.sellers.length
       || left.total - right.total);
   for (const plan of remaining) {
@@ -382,6 +414,6 @@ function calculateSellerPlans(requests, offers, preferences = {}, maxPlans = 8) 
   return ordered;
 }
 
-const marketHelpers = { calculateSellerPlan, calculateSellerPlans, normalizeMarketName };
+const marketHelpers = { calculateSellerPlan, calculateSellerPlans, normalizeMarketName, normalizeSellerName };
 if (typeof module !== 'undefined') module.exports = marketHelpers;
 if (typeof window !== 'undefined') window.Market = marketHelpers;
