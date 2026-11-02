@@ -1,172 +1,31 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#0b1014">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <title>Deckline — Yu-Gi-Oh! buying companion</title>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' card-image:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Deckline</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div class="app-shell">
-    <header class="topbar">
-      <a class="brand" href="#" aria-label="Deckline home">
-        <span class="brand-mark"><span></span><span></span><span></span></span>
-        <span>deckline<span class="brand-period">.</span></span>
-      </a>
-      <div class="topbar-right">
-        <span class="connection-label"><span class="status-dot"></span> CARD DATABASE</span>
-        <button class="icon-button" id="settings-open" aria-label="Open settings" title="Settings">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z"/><path d="m19.4 13.5 1.1.9-1.3 2.2-1.3-.5a7.8 7.8 0 0 1-1.6.9l-.2 1.4h-2.6l-.3-1.4a7.8 7.8 0 0 1-1.6-.9l-1.3.5-1.3-2.2 1.1-.9a7.4 7.4 0 0 1 0-1.9l-1.1-.9 1.3-2.2 1.3.5a7.8 7.8 0 0 1 1.6-.9l.3-1.4h2.6l.2 1.4a7.8 7.8 0 0 1 1.6.9l1.3-.5 1.3 2.2-1.1.9a7.4 7.4 0 0 1 0 1.9Z" transform="translate(-2 -1)"/></svg>
-        </button>
-      </div>
-    </header>
-
-    <main>
-      <div class="workspace">
-        <div class="primary-column">
-          <section class="deck-panel" id="desired-panel">
-            <div class="panel-head">
-              <div class="panel-title-group">
-                <span class="step-number">01</span>
-                <div><h2>Desired deck</h2><span class="subheading">The list you’re building toward</span></div>
-              </div>
-              <span class="count-badge" id="desired-count">0 cards</span>
-            </div>
-            <div class="editor" id="desired-editor">
-              <div class="import-box" id="desired-import">
-                <div class="import-icon">↥</div>
-                <strong>Drop a deck file here</strong>
-                <label class="file-button">Choose deck file<input type="file" accept=".ydk,.txt,text/plain" data-file="desired"></label>
-              </div>
-              <div class="imported-list hidden" id="desired-imported"></div>
-              <div class="quick-entry-wrap">
-              <form class="quick-entry" data-quick-entry="desired">
-                <input class="quick-quantity" type="number" min="1" max="60" step="1" value="1" aria-label="Card quantity">
-                <input class="quick-name" type="text" maxlength="120" placeholder="Add a card by name" aria-label="Card name" aria-autocomplete="list" aria-controls="desired-suggestions" aria-expanded="false" required>
-                <button type="submit" aria-label="Add card" title="Add card">+</button>
-              </form>
-              <div class="quick-suggestions hidden" id="desired-suggestions" role="listbox" aria-label="Card name suggestions"></div>
-              </div>
-            </div>
-            <div class="panel-foot">
-              <span id="desired-source"></span>
-              <span class="validation-legend"><i></i> Name verified</span>
-            </div>
-            <div class="desired-price-summary"><div><span class="estimate-label">TCGPLAYER EST. DECK VALUE</span><span class="price-caption" id="estimate-caption">Estimate updates as cards are verified</span></div><strong id="deck-estimate">$0.00</strong></div>
-            <div class="budget-notice hidden" id="budget-notice"></div>
-          </section>
-        </div>
-
-        <div class="secondary-column">
-          <details class="deck-panel collection-panel" id="current-panel">
-            <summary class="collection-summary">
-              <div class="panel-title-group">
-                <span class="step-number muted-step">02</span>
-                <div><h2>Cards you own</h2><span class="subheading">Optional · subtract from your list</span></div>
-              </div>
-              <span class="collection-summary-right"><span class="count-badge" id="current-count">0 cards</span><span class="chevron">⌄</span></span>
-            </summary>
-            <div class="collection-content">
-              <div class="editor" id="current-editor">
-                <div class="import-box compact-import" id="current-import">
-                  <div class="import-icon">↥</div>
-                  <strong>Drop your collection file</strong>
-                  <label class="file-button">Choose collection file<input type="file" accept=".ydk,.txt,text/plain" data-file="current"></label>
-                </div>
-                <div class="imported-list hidden" id="current-imported"></div>
-                <div class="quick-entry-wrap">
-                <form class="quick-entry" data-quick-entry="current">
-                  <input class="quick-quantity" type="number" min="1" max="60" step="1" value="1" aria-label="Card quantity">
-                  <input class="quick-name" type="text" maxlength="120" placeholder="Add an owned card by name" aria-label="Owned card name" aria-autocomplete="list" aria-controls="current-suggestions" aria-expanded="false" required>
-                  <button type="submit" aria-label="Add card" title="Add card">+</button>
-                </form>
-                <div class="quick-suggestions hidden" id="current-suggestions" role="listbox" aria-label="Card name suggestions"></div>
-                </div>
-              </div>
-              <div class="panel-foot"><span id="current-source"></span><span class="validation-legend"><i></i> Name verified</span></div>
-            </div>
-          </details>
-
-          <dialog class="market-dialog" id="market-dialog" aria-label="Market search results">
-            <section class="market-panel" id="market-results">
-            <div class="results-head">
-              <div><span class="eyebrow">SELLER RESULTS</span><h2>Seller plan</h2></div>
-              <div class="results-actions"><div class="missing-total"><span>LIVE BUY-LIST EST.</span><strong id="missing-estimate">$0.00</strong></div><button class="close-button" id="market-close" type="button" aria-label="Close market results">×</button></div>
-            </div>
-            <div class="market-progress hidden" id="market-progress">
-              <div class="market-progress-copy">
-              <span class="market-progress-dot"></span>
-              <span id="market-progress-label">Preparing public listings…</span>
-              <button class="market-cancel" id="market-cancel" type="button">Cancel</button>
-              </div>
-              <progress class="market-progress-bar" id="market-progress-bar" max="100" value="0" aria-label="Market search progress"></progress>
-            </div>
-            <div class="seller-plan hidden" id="seller-plan"></div>
-            <p class="market-disclaimer">Live listing prices are read from TCGplayer’s public pages and can change at any time. Edition and condition are ignored. Cart totals estimate one shipping charge per seller; confirm shipping and stock on TCGplayer before buying.</p>
-            <div class="market-limit"><span class="limit-icon">i</span><span>TCGplayer Direct is excluded as the seller. An independent seller’s listing fulfilled by Direct is identified separately. We inspect up to twelve matching printings currently shown; seller tenure is not displayed in public listings, so a nonzero years filter cannot be verified.</span></div>
-            </section>
-          </dialog>
-
-          <section class="next-step">
-            <div class="next-step-copy"><span class="eyebrow">READY WHEN YOU ARE</span><strong>Check your deck against your collection.</strong><span>We’ll verify every card name before building your buy list.</span></div>
-            <button class="search-button" id="search-market"><span class="button-label">Search market</span><span class="button-arrow">↗</span></button>
-            <div class="search-status" id="search-status" aria-live="polite"></div>
-          </section>
-          <button class="edit-button hidden" id="edit-lists">← Edit deck lists</button>
-
-          <div class="privacy-note"><span class="lock-icon">◇</span> Your deck stays on this computer. Card names are sent to YGOPRODeck for verification and to TCGplayer’s public site when searching for sellers.</div>
-        </div>
-      </div>
-
-      <footer class="app-footer"><span>DECKLINE <span class="brand-period">/</span> BUILT FOR THE NEXT DECK</span><span>PRICE DATA IS AN ESTIMATE · VERIFY BEFORE BUYING</span></footer>
-    </main>
-  </div>
-
-  <dialog class="settings-dialog" id="settings-dialog">
-    <form method="dialog" id="settings-form">
-      <div class="dialog-head"><div><span class="eyebrow">PREFERENCES</span><h2>Settings</h2></div><button class="close-button" value="cancel" aria-label="Close settings">×</button></div>
-      <div class="setting-block">
-        <div class="setting-label"><label for="budget-slider">Maximum budget</label><output id="budget-value">$100</output></div>
-        <input id="budget-slider" type="range" min="0" max="300" step="5" value="100">
-        <div class="range-ends"><span>$0</span><span>$300 · No limit</span></div>
-      </div>
-      <div class="setting-block">
-        <div class="setting-label"><label for="card-price-slider">Maximum price per card</label><output id="card-price-value">$5.00</output></div>
-        <input id="card-price-slider" type="range" min="0" max="10" step="0.25" value="5">
-        <div class="range-ends"><span>$0</span><span>$10 · No limit</span></div>
-      </div>
-      <div class="settings-divider"><span>SELLER PREFERENCES</span><span>SAVED ON THIS DEVICE</span></div>
-      <div class="setting-block">
-        <div class="setting-label"><label for="years-slider">Minimum seller tenure</label><output id="years-value">Any</output></div>
-        <input id="years-slider" type="range" min="0" max="20" step="1" value="3">
-        <div class="range-ends"><span>Any</span><span>20+ years</span></div>
-      </div>
-      <div class="setting-block">
-        <div class="setting-label"><label for="rating-slider">Minimum positive rating</label><output id="rating-value">95%</output></div>
-        <input id="rating-slider" type="range" min="90" max="100" step="1" value="95">
-        <div class="range-ends"><span>90%</span><span>100%</span></div>
-      </div>
-      <div class="setting-block">
-        <div class="setting-label"><label for="sales-slider">Minimum completed sales</label><output id="sales-value">10,000</output></div>
-        <input id="sales-slider" type="range" min="1000" max="50000" step="1000" value="10000">
-        <div class="range-ends"><span>1,000</span><span>50,000+</span></div>
-      </div>
-      <div class="setting-block">
-        <div class="setting-label"><label for="wiggle-slider">Seller consolidation wiggle room</label><output id="wiggle-value">$2.00</output></div>
-        <input id="wiggle-slider" type="range" min="1" max="10" step="0.25" value="2">
-        <div class="range-ends"><span>$1.00</span><span>$10.00</span></div>
-      </div>
-      <label class="direct-setting"><input type="checkbox" checked disabled><span><strong>Avoid TCGplayer Direct</strong><small>Direct is excluded as the listed seller.</small></span><span class="always-on">ALWAYS ON</span></label>
-      <div class="settings-caveat">Positive-rating and completed-sales filters apply to the public listing data. Seller tenure is not shown there; if you set a minimum tenure, listings without a verifiable tenure are excluded.</div>
-      <div class="dialog-actions"><button type="button" class="reset-button" id="settings-reset">Reset defaults</button><button class="save-button" value="save">Save preferences <span>↗</span></button></div>
-    </form>
-  </dialog>
-
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="deck.js"></script>
+  <header class="topbar">
+    <div class="brand">DECKLINE</div>
+    <nav>
+      <button class="nav-button" type="button" data-nav="decks">Decks</button>
+      <button class="nav-button" type="button" data-nav="inventory">Inventory</button>
+    </nav>
+    <button class="nav-button" type="button" id="settings-open">Settings</button>
+  </header>
+  <main id="view"></main>
+  <div id="boot" class="boot">Loading card database…</div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="core.js"></script>
   <script src="market.js"></script>
+  <script src="ui.js"></script>
+  <script src="views-decks.js"></script>
+  <script src="views-inventory.js"></script>
+  <script src="views-editor.js"></script>
+  <script src="views-market.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -1,146 +1,231 @@
-const { app, BrowserWindow, dialog, ipcMain, Notification, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, net, Notification, protocol, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { normalizeMarketName } = require('./market');
+const { fetchCardDatabase, fetchDatabaseVersion } = require('./carddb');
+const { ImageCache } = require('./images');
+const { JsonStore } = require('./storage');
+const { recordSnapshot } = require('./history');
 
-const API_URL = 'https://db.ygoprodeck.com/api/v7/cardinfo.php';
-const CACHE_TTL = 12 * 60 * 60 * 1000;
-const cardCache = new Map();
-let cacheFile;
+const SNAPSHOT_INTERVAL_MS = 3 * 60 * 60 * 1000;
+const AVERAGE_SMALL_IMAGE_BYTES = 20 * 1024;
 let marketWindow;
+let mainWindow;
+let stores;
+let imageCache;
+let cardDb = { version: '', cards: [], savedAt: 0 };
+let cardsById = new Map();
+let bulkStopRequested = false;
+let bulkRunning = false;
 
-function cacheKey(value) {
-  return String(value).trim().toLocaleLowerCase();
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'card-image', privileges: { standard: true, secure: true, supportFetchAPI: true } }
+]);
+
+const DEFAULT_SETTINGS = {
+  imagePromptDone: false,
+  bulkImages: 'lazy',
+  bulkImagesDone: false,
+  budget: 100,
+  cardPrice: 5,
+  years: 0,
+  rating: 95,
+  sales: 10000,
+  wiggleRoom: 2,
+  considerInventory: true
+};
+
+function resolveCardId(id) {
+  return cardsById.get(id) || null;
 }
 
-function persistCache() {
-  const contents = JSON.stringify(Array.from(cardCache.entries()));
-  const temporaryFile = `${cacheFile}.tmp`;
-  fs.writeFileSync(temporaryFile, contents, 'utf8');
-  fs.renameSync(temporaryFile, cacheFile);
-}
-
-function cacheCard(card) {
-  const entry = { card, savedAt: Date.now() };
-  cardCache.set(`name:${cacheKey(card.name)}`, entry);
-  cardCache.set(`id:${card.id}`, entry);
-  persistCache();
-}
-
-function readCachedCard(key) {
-  const entry = cardCache.get(key);
-  if (!entry) return null;
-  if (Date.now() - entry.savedAt > CACHE_TTL) {
-    cardCache.delete(key);
-    return null;
+function indexCards(cards) {
+  cardsById = new Map();
+  for (const card of cards) {
+    cardsById.set(card.id, card);
   }
-  return entry.card;
+  for (const card of cards) {
+    for (const alt of card.alts || []) if (!cardsById.has(alt)) cardsById.set(alt, card);
+  }
 }
 
-async function fetchCards(parameters) {
-  const url = new URL(API_URL);
-  for (const [key, value] of Object.entries(parameters)) {
-    url.searchParams.set(key, value);
+// Loads the cached database immediately; refreshes it in the background when the upstream version changed.
+async function loadCardDatabase() {
+  const cached = stores.cards.read();
+  if (Array.isArray(cached.cards) && cached.cards.length) {
+    cardDb = cached;
+    indexCards(cardDb.cards);
   }
-
-  const response = await fetch(url, { signal: AbortSignal.timeout(15000) });
-  let payload;
+  const needsDownload = !cardDb.cards.length;
+  let version = '';
   try {
-    payload = await response.json();
+    version = await fetchDatabaseVersion();
   } catch (error) {
-    throw new Error(`The card database returned an unreadable response (${response.status}).`);
+    if (needsDownload) throw error;
   }
-
-  if (!response.ok) {
-    if (response.status === 400 && typeof payload?.error === 'string' && /no card matching/i.test(payload.error)) {
-      return [];
-    }
-    throw new Error(`The card database request failed (${response.status}).`);
+  if (needsDownload || (version && version !== cardDb.version)) {
+    const cards = await fetchCardDatabase();
+    cardDb = { version, cards, savedAt: Date.now() };
+    stores.cards.write(cardDb);
+    indexCards(cards);
+    return true;
   }
-  if (!payload || !Array.isArray(payload.data)) {
-    throw new Error('The card database returned an unexpected response.');
-  }
-  return payload.data;
+  return false;
 }
 
-function editDistance(left, right) {
-  let previous = Array.from({ length: right.length + 1 }, (_value, index) => index);
-  for (let leftIndex = 1; leftIndex <= left.length; leftIndex += 1) {
-    const current = [leftIndex];
-    for (let rightIndex = 1; rightIndex <= right.length; rightIndex += 1) {
-      const substitutionCost = left[leftIndex - 1] === right[rightIndex - 1] ? 0 : 1;
-      current[rightIndex] = Math.min(
-        current[rightIndex - 1] + 1,
-        previous[rightIndex] + 1,
-        previous[rightIndex - 1] + substitutionCost
-      );
-    }
-    previous = current;
+function trackedCardIds() {
+  const ids = new Set(Object.keys(stores.inventory.read()).map(Number));
+  for (const deck of stores.decks.read()) {
+    for (const zone of ['main', 'extra', 'side']) for (const id of deck[zone] || []) ids.add(id);
   }
-  return previous[right.length];
+  return ids;
 }
 
-function suggestionScore(cardName, query) {
-  const normalizedName = normalizeMarketName(cardName);
-  if (normalizedName === query) return -1;
-  if (normalizedName.startsWith(query)) return 0;
-  if (normalizedName.includes(query)) return 0.25;
-  return editDistance(query, normalizedName) / Math.max(query.length, normalizedName.length, 1);
+function takePriceSnapshot() {
+  if (!cardDb.cards.length) return;
+  const history = stores.history.read();
+  const changed = recordSnapshot(history, trackedCardIds(), (id) => resolveCardId(id)?.price);
+  if (changed) stores.history.write(history);
 }
 
-ipcMain.handle('cards:by-name', async (_event, value) => {
-  if (typeof value !== 'string' || value.trim().length < 2 || value.trim().length > 120) {
-    throw new Error('Enter a card name between 2 and 120 characters.');
+async function refreshAndSnapshot() {
+  try {
+    const updated = await loadCardDatabase();
+    if (updated && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cards:updated');
+  } catch (error) {
+    console.warn('Card database refresh failed:', error.message);
   }
-
-  const name = value.trim();
-  const key = `name:${cacheKey(name)}`;
-  const cached = readCachedCard(key);
-  if (cached) return { found: true, card: cached };
-
-  const cards = await fetchCards({ name });
-  const normalizedName = cacheKey(name);
-  const card = cards.find((item) => cacheKey(item.name) === normalizedName);
-  if (!card) return { found: false };
-  cacheCard(card);
-  return { found: true, card };
-});
-
-ipcMain.handle('cards:suggest-names', async (_event, value) => {
-  if (typeof value !== 'string' || value.trim().length < 4 || value.trim().length > 120) return [];
-  const query = normalizeMarketName(value);
-  const cards = await fetchCards({ fname: value.trim() });
-  return cards
-    .map((card) => ({ name: card.name, type: card.type || '', score: suggestionScore(card.name, query) }))
-    .sort((left, right) => left.score - right.score || left.name.localeCompare(right.name))
-    .slice(0, 8)
-    .map(({ name, type }) => ({ name, type }));
-});
-
-ipcMain.handle('cards:by-ids', async (_event, values) => {
-  if (!Array.isArray(values) || values.length > 100 || values.some((id) => !Number.isSafeInteger(id) || id < 1)) {
-    throw new Error('The YDK file contains an invalid card ID or too many cards.');
+  try {
+    takePriceSnapshot();
+  } catch (error) {
+    console.error('Price snapshot failed:', error);
   }
+}
 
-  const ids = Array.from(new Set(values));
-  const cardsById = new Map();
-  const uncachedIds = [];
-  for (const id of ids) {
-    const cached = readCachedCard(`id:${id}`);
-    if (cached) cardsById.set(id, cached);
-    else uncachedIds.push(id);
-  }
+function validIdList(values) {
+  return Array.isArray(values) && values.every((id) => Number.isSafeInteger(id) && id > 0);
+}
 
-  if (uncachedIds.length) {
-    const fetched = await fetchCards({ id: uncachedIds.join(',') });
-    for (const card of fetched) {
-      cardsById.set(card.id, card);
-      cacheCard(card);
+function sanitizeDecks(decks) {
+  if (!Array.isArray(decks) || decks.length > 500) throw new Error('Invalid deck list.');
+  return decks.map((deck) => {
+    if (!deck || typeof deck.id !== 'string' || typeof deck.name !== 'string') throw new Error('Invalid deck.');
+    for (const zone of ['main', 'extra', 'side']) {
+      if (!validIdList(deck[zone]) || deck[zone].length > 100) throw new Error('Invalid deck cards.');
     }
+    const thumbIds = validIdList(deck.thumbIds) ? deck.thumbIds.slice(0, 3) : null;
+    return {
+      id: deck.id.slice(0, 64),
+      name: deck.name.slice(0, 80),
+      main: deck.main,
+      extra: deck.extra,
+      side: deck.side,
+      thumbIds,
+      createdAt: Number(deck.createdAt) || Date.now(),
+      updatedAt: Number(deck.updatedAt) || Date.now()
+    };
+  });
+}
+
+function sanitizeInventory(inventory) {
+  if (!inventory || typeof inventory !== 'object') throw new Error('Invalid inventory.');
+  const clean = {};
+  for (const [key, value] of Object.entries(inventory)) {
+    const id = Number(key);
+    const count = Number(value);
+    if (Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(count) && count > 0) clean[id] = Math.min(count, 9999);
+  }
+  return clean;
+}
+
+function sendBulkProgress(progress) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('images:progress', progress);
+}
+
+ipcMain.handle('app:init', async () => {
+  const settings = { ...DEFAULT_SETTINGS, ...stores.settings.read() };
+  let loadError = null;
+  try {
+    await loadCardDatabase();
+    takePriceSnapshot();
+  } catch (error) {
+    loadError = error.message;
+  }
+  return {
+    settings,
+    decks: stores.decks.read(),
+    inventory: stores.inventory.read(),
+    cards: cardDb.cards,
+    loadError
+  };
+});
+
+ipcMain.handle('app:retry-database', async () => {
+  await loadCardDatabase();
+  return cardDb.cards;
+});
+
+ipcMain.handle('cards:list', () => cardDb.cards);
+
+ipcMain.handle('store:save-decks', (_event, decks) => {
+  stores.decks.write(sanitizeDecks(decks));
+  takePriceSnapshot();
+  return true;
+});
+
+ipcMain.handle('store:save-inventory', (_event, inventory) => {
+  stores.inventory.write(sanitizeInventory(inventory));
+  takePriceSnapshot();
+  return true;
+});
+
+ipcMain.handle('store:save-settings', (_event, settings) => {
+  if (!settings || typeof settings !== 'object') throw new Error('Invalid settings.');
+  const merged = { ...DEFAULT_SETTINGS, ...stores.settings.read() };
+  for (const key of Object.keys(DEFAULT_SETTINGS)) {
+    if (typeof settings[key] === typeof DEFAULT_SETTINGS[key]) merged[key] = settings[key];
+  }
+  stores.settings.write(merged);
+  return merged;
+});
+
+ipcMain.handle('history:get', () => stores.history.read().cards || {});
+
+ipcMain.handle('images:start-bulk', async () => {
+  if (bulkRunning) return { started: false };
+  if (!cardDb.cards.length) throw new Error('The card database is not loaded yet.');
+  const ids = cardDb.cards.map((card) => card.id);
+  const missing = ids.filter((id) => !imageCache.has('s', id)).length;
+  try {
+    const stats = await fs.promises.statfs(imageCache.directory);
+    const free = Number(stats.bavail) * Number(stats.bsize);
+    if (free < missing * AVERAGE_SMALL_IMAGE_BYTES * 1.25) {
+      throw new Error(`Not enough free disk space for the remaining ${missing.toLocaleString()} images.`);
+    }
+  } catch (error) {
+    if (/Not enough/.test(error.message)) throw error;
   }
 
-  return ids.map((id) => ({ id, card: cardsById.get(id) || null }));
+  bulkRunning = true;
+  bulkStopRequested = false;
+  try {
+    const result = await imageCache.downloadAll(ids, { onProgress: sendBulkProgress, shouldStop: () => bulkStopRequested });
+    if (!result.stopped) {
+      stores.settings.write({ ...DEFAULT_SETTINGS, ...stores.settings.read(), bulkImagesDone: true });
+    }
+    return result;
+  } finally {
+    bulkRunning = false;
+  }
 });
+
+ipcMain.handle('images:stop-bulk', () => {
+  bulkStopRequested = true;
+  return true;
+});
+
+ipcMain.handle('images:cached-count', () => cardDb.cards.filter((card) => imageCache.has('s', card.id)).length);
 
 ipcMain.handle('market:open-search', async (_event, value) => {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > 120) {
@@ -367,13 +452,14 @@ async function findMarketOffers(event, name) {
 ipcMain.handle('market:find-offers', findMarketOffers);
 
 function createWindow() {
-  const window = new BrowserWindow({
+  mainWindow = new BrowserWindow({
     width: 1440,
     height: 960,
     minWidth: 900,
     minHeight: 700,
     backgroundColor: '#0b1014',
     title: 'Deckline',
+    autoHideMenuBar: true,
     icon: path.join(__dirname, '..', 'Icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -382,31 +468,41 @@ function createWindow() {
       sandbox: true
     }
   });
-  window.on('closed', () => {
+  mainWindow.removeMenu();
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+    bulkStopRequested = true;
     if (marketWindow && !marketWindow.isDestroyed()) marketWindow.close();
   });
-  window.loadFile(path.join(__dirname, 'index.html'));
+  mainWindow.loadFile(path.join(__dirname, 'index.html'));
+}
+
+function registerImageProtocol() {
+  // card-image://s/<id> (small) or card-image://l/<id> (full size); anything else is rejected.
+  protocol.handle('card-image', async (request) => {
+    const url = new URL(request.url);
+    const size = url.hostname;
+    const id = Number(url.pathname.slice(1));
+    const file = await imageCache.request(size, id);
+    if (!file) return new Response(null, { status: 404 });
+    return net.fetch(pathToFileURL(file).toString());
+  });
 }
 
 app.whenReady().then(() => {
-  cacheFile = path.join(app.getPath('userData'), 'card-cache.json');
-  try {
-    const stored = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
-    if (Array.isArray(stored)) {
-      for (const [key, entry] of stored) {
-        if (typeof key === 'string' && entry && entry.card && Number.isFinite(entry.savedAt)) {
-          cardCache.set(key, entry);
-        }
-      }
-    }
-  } catch (error) {
-    if (error.code !== 'ENOENT') {
-      console.error('Could not load the saved card cache:', error);
-      dialog.showErrorBox('Card cache could not be loaded', 'The local card cache could not be read. The app will start with an empty cache.');
-    }
-  }
+  const data = app.getPath('userData');
+  stores = {
+    cards: new JsonStore(path.join(data, 'card-database.json'), { version: '', cards: [], savedAt: 0 }),
+    decks: new JsonStore(path.join(data, 'decks.json'), []),
+    inventory: new JsonStore(path.join(data, 'inventory.json'), {}),
+    settings: new JsonStore(path.join(data, 'settings.json'), {}),
+    history: new JsonStore(path.join(data, 'price-history.json'), { cards: {} })
+  };
+  imageCache = new ImageCache(path.join(data, 'images'));
+  registerImageProtocol();
 
   createWindow();
+  setInterval(refreshAndSnapshot, SNAPSHOT_INTERVAL_MS).unref();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
@@ -414,15 +510,6 @@ app.whenReady().then(() => {
   console.error('The app could not start:', error);
   dialog.showErrorBox('Deckline could not start', error.message);
   app.quit();
-});
-
-app.on('before-quit', () => {
-  if (!cacheFile) return;
-  try {
-    persistCache();
-  } catch (error) {
-    console.error('Could not save the local card cache:', error);
-  }
 });
 
 app.on('window-all-closed', () => {

@@ -132,7 +132,8 @@ function calculateSellerPlan(requests, offers, preferences = {}, strategy = {}) 
       excluded.sales += 1;
       continue;
     }
-    if (minimumYears > 0 && (!Number.isFinite(Number(offer.years)) || Number(offer.years) < minimumYears)) {
+    // Tenure is not shown in public listing rows, so it is only enforced when a value is actually known.
+    if (minimumYears > 0 && Number.isFinite(Number(offer.years)) && Number(offer.years) < minimumYears) {
       excluded.tenure += 1;
       continue;
     }
@@ -329,7 +330,7 @@ function calculateSellerPlans(requests, offers, preferences = {}, maxPlans = 8) 
       || Number(offer.price) > maxPrice
       || !Number.isFinite(Number(offer.rating)) || Number(offer.rating) < minimumRating
       || !Number.isFinite(Number(offer.sales)) || Number(offer.sales) < minimumSales
-      || (minimumYears > 0 && (!Number.isFinite(Number(offer.years)) || Number(offer.years) < minimumYears))) continue;
+      || (minimumYears > 0 && Number.isFinite(Number(offer.years)) && Number(offer.years) < minimumYears)) continue;
     if (!sellerCoverage.has(seller)) sellerCoverage.set(seller, new Set());
     sellerCoverage.get(seller).add(cardKey);
   }
