@@ -421,7 +421,36 @@ async function findMarketOffers(event, name) {
     await pause(750);
     await loadMarketPage(window, candidate.url);
     await waitForMarketContent(window, '.listing-item');
-    const listingOffers = await window.webContents.executeJavaScript(`(() => {
+    const expandedPage = await window.webContents.executeJavaScript(`(() => {
+      const next = document.querySelector('[data-testid="details-pagination"] [aria-label="Next page"]');
+      if (!next || next.getAttribute('aria-disabled') === 'true') return false;
+      const field = Array.from(document.querySelectorAll('.tcg-input-field'))
+        .find((element) => element.querySelector('label')?.innerText.trim() === 'Listings / Page');
+      const trigger = field?.querySelector('[role="combobox"]');
+      const option = field?.querySelector('[role="option"][aria-label="50"]');
+      if (!trigger || !option || trigger.innerText.trim() !== '10') return false;
+      trigger.click();
+      option.click();
+      return true;
+    })()`);
+    if (expandedPage) {
+      const expandedStarted = Date.now();
+      let expanded = false;
+      while (!expanded && Date.now() - expandedStarted < 15000) {
+        expanded = await window.webContents.executeJavaScript(`document.querySelectorAll('.listing-item').length > 10`);
+        if (!expanded) await pause(300);
+      }
+      if (!expanded) {
+        productWarnings.push(`Could not load expanded listings for a ${name} printing; sellers may be missing.`);
+        continue;
+      }
+    }
+    for (let page = 1; page <= 100; page += 1) {
+      event.sender.send('market:progress', {
+        name, stage: 'listings', candidateIndex: index + 1, candidateCount: candidates.length,
+        message: `Checking ${name} printing ${index + 1} of ${candidates.length}, listings page ${page}…`
+      });
+      const listingOffers = await window.webContents.executeJavaScript(`(() => {
       const productUrl = ${JSON.stringify(candidate.url)};
       return Array.from(document.querySelectorAll('.listing-item')).map((row) => {
         const priceText = row.querySelector('.listing-item__listing-data__info__price')?.innerText || '';
@@ -455,7 +484,33 @@ async function findMarketOffers(event, name) {
         };
       }).filter((offer) => offer.seller && Number.isFinite(offer.price) && offer.price >= 0);
     })()`);
-    offers.push(...listingOffers);
+      offers.push(...listingOffers);
+      const next = await window.webContents.executeJavaScript(`(() => {
+        const next = document.querySelector('[data-testid="details-pagination"] [aria-label="Next page"]');
+        if (!next || next.getAttribute('aria-disabled') === 'true') return null;
+        return JSON.stringify(Array.from(document.querySelectorAll('.listing-item')).map((row) => row.innerText));
+      })()`);
+      if (next === null) break;
+      if (page === 100) {
+        productWarnings.push(`Stopped after 100 listing pages for a ${name} printing; additional sellers may be missing.`);
+        break;
+      }
+      await pause(750);
+      await window.webContents.executeJavaScript(`document.querySelector('[data-testid="details-pagination"] [aria-label="Next page"]').click()`);
+      const pageStarted = Date.now();
+      let changed = false;
+      while (!changed && Date.now() - pageStarted < 15000) {
+        changed = await window.webContents.executeJavaScript(`(() => {
+          const rows = Array.from(document.querySelectorAll('.listing-item'));
+          return rows.length > 0 && JSON.stringify(rows.map((row) => row.innerText)) !== ${JSON.stringify(next)};
+        })()`);
+        if (!changed) await pause(300);
+      }
+      if (!changed) {
+        productWarnings.push(`Could not load another listing page for a ${name} printing; additional sellers may be missing.`);
+        break;
+      }
+    }
   }
 
   if (!candidates.length) {
