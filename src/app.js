@@ -10,7 +10,7 @@
     { key: 'sales', label: 'Minimum completed sales', min: 1000, max: 50000, step: 1000, format: (v) => (v === 50000 ? '50,000+' : Number(v).toLocaleString()), ends: ['1,000', '50,000+'] },
     { key: 'wiggleRoom', label: 'Seller consolidation wiggle room', min: 1, max: 10, step: 0.25, format: (v) => `$${Number(v).toFixed(2)}`, ends: ['$1.00', '$10.00'] }
   ];
-  const SELLER_DEFAULTS = { budget: 100, cardPrice: 5, rating: 95, sales: 10000, wiggleRoom: 2 };
+  const SELLER_DEFAULTS = { budget: 100, cardPrice: 5, rating: 95, sales: 10000, wiggleRoom: 2, onlyFavoriteSellers: false };
 
   function formatEta(seconds) {
     if (!Number.isFinite(seconds)) return 'estimating time…';
@@ -139,6 +139,13 @@
       redraw();
       return box;
     });
+    const onlyFavoriteSellers = h('label', { class: 'toggle' },
+      h('input', {
+        type: 'checkbox',
+        checked: Boolean(draft.onlyFavoriteSellers),
+        onchange: (event) => { draft.onlyFavoriteSellers = event.target.checked; }
+      }),
+      'Only use favorite sellers');
 
     const cached = h('span', { class: 'modal-text small', text: 'Counting cached images…' });
     window.deckline.cachedImageCount()
@@ -157,8 +164,9 @@
         download,
         h('div', { class: 'settings-divider', text: 'SELLER PREFERENCES' }),
         rows.map((entry) => entry.row),
+        onlyFavoriteSellers,
         sellerLists,
-        h('div', { class: 'settings-caveat', text: 'Positive-rating and completed-sales filters apply to the public listing data. TCGplayer Direct is always excluded as the seller.' }),
+        h('div', { class: 'settings-caveat', text: 'Star sellers in a seller plan to add them to your favorites. When enabled, plans only use those sellers. Positive-rating and completed-sales filters apply to public listing data; TCGplayer Direct is always excluded.' }),
         h('div', { class: 'modal-actions' },
           h('button', {
             class: 'button', type: 'button', text: 'Reset seller defaults',
@@ -168,6 +176,7 @@
                 entry.input.value = draft[entry.slider.key];
                 entry.output.textContent = entry.slider.format(draft[entry.slider.key]);
               }
+              onlyFavoriteSellers.checked = false;
             }
           }),
           h('button', {
@@ -178,6 +187,7 @@
                 for (const slider of SLIDERS) patch[slider.key] = draft[slider.key];
                 patch.favoriteSellers = draft.favoriteSellers;
                 patch.blacklistedSellers = draft.blacklistedSellers;
+                patch.onlyFavoriteSellers = draft.onlyFavoriteSellers;
                 await saveSettings(patch);
                 toast('Preferences saved on this device.');
                 modal.close();

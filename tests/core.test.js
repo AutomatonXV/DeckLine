@@ -138,3 +138,16 @@ test('blacklisted sellers are never used and favorites lead non-cheapest plans',
   const consolidated = plans.find((plan) => plan.label === 'MOST CARDS PER SELLER');
   assert.equal(consolidated.sellers[0].seller, 'Fav');
 });
+
+test('favorite-only setting excludes every non-favorite seller from plans', () => {
+  const Market = require('../src/market.js');
+  const offer = (seller, price) => ({ name: 'Kuriboh', seller, price, quantity: 3, rating: 99, sales: 20000, productUrl: `u-${seller}` });
+  const offers = [offer('Fav', 2), offer('Other', 1)];
+  const plans = Market.calculateSellerPlans([{ name: 'Kuriboh', quantity: 2 }], offers, {
+    favoriteSellers: ['fAV'], onlyFavoriteSellers: true, rating: 95, sales: 10000, cardPrice: 10
+  });
+
+  assert.ok(plans.length > 0);
+  assert.ok(plans.every((plan) => plan.sellers.every((seller) => seller.seller === 'Fav')));
+  assert.ok(plans.every((plan) => plan.unfilled.length === 0));
+});

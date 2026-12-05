@@ -77,6 +77,7 @@
     const deck = App.decks.find((item) => item.id === deckId);
     if (!deck) { navigate('decks'); return null; }
     let selectedKey = null;
+    const highlightedCards = new Set();
     let shownId = null;
     let drag = null;
     let considerInventory = App.settings.considerInventory !== false;
@@ -87,6 +88,7 @@
 
     function touch() {
       deck.updatedAt = Date.now();
+      highlightedCards.clear();
       saveDecks();
       render();
     }
@@ -193,7 +195,12 @@
         deck[zone].forEach((id, index) => {
           const card = getCard(id);
           if (!card) return;
-          const element = cardEl(card, { owned: ownership[zone][index], costly: id === costlyId, className: `zone-card${selectedKey === `${zone}:${index}` ? ' selected' : ''}` });
+          const key = `${zone}:${index}`;
+          const element = cardEl(card, {
+            owned: ownership[zone][index],
+            costly: id === costlyId,
+            className: `zone-card${selectedKey === key ? ' selected' : ''}${highlightedCards.has(key) ? ' seller-highlighted' : ''}`
+          });
           element.dataset.zone = zone;
           element.dataset.index = String(index);
           element.draggable = true;
@@ -210,7 +217,13 @@
           });
           element.addEventListener('click', () => select(id, `${zone}:${index}`));
           element.addEventListener('dblclick', () => removeCard(zone, index));
-          element.addEventListener('contextmenu', (event) => { event.preventDefault(); removeCard(zone, index); });
+          element.addEventListener('contextmenu', (event) => {
+            event.preventDefault();
+            if (highlightedCards.has(key)) highlightedCards.delete(key);
+            else highlightedCards.add(key);
+            element.classList.toggle('seller-highlighted', highlightedCards.has(key));
+            renderCost(costSummary());
+          });
           const del = h('button', {
             class: 'card-delete', type: 'button', text: '✕', title: 'Remove from deck', 'aria-label': `Remove ${card.name} from deck`,
             draggable: false,
@@ -236,6 +249,12 @@
     function renderCost(cost) {
       const toBuy = cost.lines.reduce((sum, line) => sum + line.toBuy, 0);
       const owned = cost.lines.reduce((sum, line) => sum + line.owned, 0);
+      const highlightedCount = highlightedCards.size;
+      const highlightedBuyCount = highlightedCount ? Array.from(highlightedCards).filter((key) => {
+        const [zone, index] = key.split(':');
+        return deck[zone]?.[Number(index)] !== undefined
+          && (!considerInventory || !Core.allocateOwnership(deck, App.inventory)[zone][Number(index)]);
+      }).length : 0;
       const hasCards = cost.lines.length > 0;
       const toggle = h('input', { type: 'checkbox', checked: considerInventory, id: 'consider-inventory' });
       toggle.addEventListener('change', async () => {
@@ -249,19 +268,40 @@
           h('span', { class: 'cost-label', text: 'ESTIMATED COST' }),
           h('strong', { class: 'cost-total', text: formatPrice(cost.total) })),
         h('div', { class: 'cost-detail' },
-          h('span', { text: hasCards ? `${toBuy} to buy · ${owned} owned${considerInventory ? '' : ' (ignored)'}` : 'No cards yet' }),
+          h('span', { text: highlightedCount
+            ? `${highlightedCount} highlighted · ${highlightedBuyCount} to buy${considerInventory ? '' : ' (inventory ignored)'}`
+            : hasCards ? `${toBuy} to buy · ${owned} owned${considerInventory ? '' : ' (ignored)'}` : 'No cards yet' }),
           cost.unpriced ? h('span', { class: 'cost-warn', text: `${cost.unpriced} card${cost.unpriced === 1 ? '' : 's'} without a TCGplayer price not counted` }) : null,
           costly ? h('button', { class: 'link-button', type: 'button', onclick: () => select(costly.id), text: `Most costly: ${getCard(costly.id).name} (${formatPrice(costly.subtotal)})` }) : null),
         h('label', { class: 'toggle', for: 'consider-inventory' }, toggle, h('span', { text: 'Consider Inventory' })),
         h('div', { class: 'cost-actions' },
           h('button', { class: 'button', type: 'button', text: 'Price history', disabled: !hasCards, onclick: showHistory }),
-          h('button', { class: 'button primary', type: 'button', text: 'Find sellers', disabled: !toBuy, onclick: findSellers })));
+          highlightedCount ? h('button', {
+            class: 'button', type: 'button', text: 'Clear highlights', onclick: () => { highlightedCards.clear(); render(); }
+          }) : null,
+          h('button', {
+            class: 'button primary', type: 'button', text: highlightedCount ? `Find sellers (${highlightedCount} highlighted)` : 'Find sellers',
+            disabled: highlightedCount ? !highlightedBuyCount : !toBuy,
+            onclick: findSellers
+          })));
     }
 
     function findSellers() {
       const cost = costSummary();
-      const buyList = cost.lines.filter((line) => line.toBuy > 0 && line.unit !== null).map((line) => ({ card: getCard(line.id), quantity: line.toBuy }));
-      const skipped = cost.lines.filter((line) => line.toBuy > 0 && line.unit === null).map((line) => getCard(line.id).name);
+      const ownership = Core.allocateOwnership(deck, App.inventory);
+      const selectedQuantities = new Map();
+      for (const key of highlightedCards) {
+        const [zone, rawIndex] = key.split(':');
+        const index = Number(rawIndex);
+        const id = deck[zone]?.[index];
+        if (id === undefined || (considerInventory && ownership[zone][index])) continue;
+        selectedQuantities.set(id, (selectedQuantities.get(id) || 0) + 1);
+      }
+      const selected = highlightedCards.size > 0;
+      const buyList = cost.lines.filter((line) => (selected ? selectedQuantities.get(line.id) || 0 : line.toBuy) > 0 && line.unit !== null)
+        .map((line) => ({ card: getCard(line.id), quantity: selected ? selectedQuantities.get(line.id) : line.toBuy }));
+      const skipped = cost.lines.filter((line) => (selected ? selectedQuantities.get(line.id) || 0 : line.toBuy) > 0 && line.unit === null)
+        .map((line) => getCard(line.id).name);
       App.openSellerSearch(buyList, skipped);
     }
 
@@ -446,5 +486,13 @@
     detail.append(...detailPanel(null));
     App.hoverCard = (card) => showDetail(card.id);
     render();
+    const clearHighlightsOnContextMenu = (event) => {
+      if (!highlightedCards.size || (event.target.closest('.zone-card') && zonesEl.contains(event.target))) return;
+      highlightedCards.clear();
+      zonesEl.querySelectorAll('.seller-highlighted').forEach((element) => element.classList.remove('seller-highlighted'));
+      renderCost(costSummary());
+    };
+    document.addEventListener('contextmenu', clearHighlightsOnContextMenu);
+    return { destroy: () => document.removeEventListener('contextmenu', clearHighlightsOnContextMenu) };
   };
 })();

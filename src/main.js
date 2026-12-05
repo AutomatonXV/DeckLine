@@ -35,7 +35,8 @@ const DEFAULT_SETTINGS = {
   wiggleRoom: 2,
   considerInventory: true,
   favoriteSellers: [],
-  blacklistedSellers: []
+  blacklistedSellers: [],
+  onlyFavoriteSellers: false
 };
 
 function cleanSellerList(value) {

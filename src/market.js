@@ -107,7 +107,7 @@ function calculateSellerPlan(requests, offers, preferences = {}, strategy = {}) 
   const configuredWiggleRoom = Number(preferences.wiggleRoom ?? 2);
   const wiggleRoom = Number.isFinite(configuredWiggleRoom) ? Math.max(1, configuredWiggleRoom) : 2;
   const sellers = new Map();
-  const excluded = { direct: 0, price: 0, rating: 0, sales: 0, tenure: 0, blacklisted: 0 };
+  const excluded = { direct: 0, price: 0, rating: 0, sales: 0, tenure: 0, blacklisted: 0, favorite: 0 };
   const seen = new Set();
   const blacklist = sellerNameSet(preferences.blacklistedSellers);
   const favorites = sellerNameSet(preferences.favoriteSellers);
@@ -124,6 +124,10 @@ function calculateSellerPlan(requests, offers, preferences = {}, strategy = {}) 
     }
     if (blacklist.has(normalizeSellerName(seller))) {
       excluded.blacklisted += 1;
+      continue;
+    }
+    if (preferences.onlyFavoriteSellers && !favorites.has(normalizeSellerName(seller))) {
+      excluded.favorite += 1;
       continue;
     }
     if (price > maxPrice) {
@@ -353,6 +357,7 @@ function calculateSellerPlans(requests, offers, preferences = {}, maxPlans = 8) 
     const cardKey = normalizeMarketName(offer.name);
     if (!seller || !needs.has(cardKey) || /^tcgplayer\s+direct$/i.test(seller)
       || blacklist.has(normalizeSellerName(seller))
+      || (preferences.onlyFavoriteSellers && !favorites.has(normalizeSellerName(seller)))
       || Number(offer.price) > maxPrice
       || !Number.isFinite(Number(offer.rating)) || Number(offer.rating) < minimumRating
       || !Number.isFinite(Number(offer.sales)) || Number(offer.sales) < minimumSales

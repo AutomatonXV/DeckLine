@@ -67,8 +67,8 @@
     const notes = [...new Set([...warnings, ...errors])];
     if (plan.shippingUnknownCount) notes.push(`Shipping was not shown for ${plan.shippingUnknownCount} selected seller${plan.shippingUnknownCount === 1 ? '' : 's'}; those totals are incomplete.`);
     if (plan.excluded.tenure && settings.years > 0) notes.push(`Excluded ${plan.excluded.tenure} listings because seller tenure cannot be verified for your ${settings.years}+ year minimum.`);
-    const excluded = plan.excluded.direct + plan.excluded.price + plan.excluded.rating + plan.excluded.sales + plan.excluded.blacklisted;
-    if (excluded) notes.push(`Filtered out ${excluded} listings that did not meet your Direct-seller, blocked-seller, per-card price, rating, or sales preferences.`);
+    const excluded = plan.excluded.direct + plan.excluded.price + plan.excluded.rating + plan.excluded.sales + plan.excluded.blacklisted + plan.excluded.favorite;
+    if (excluded) notes.push(`Filtered out ${excluded} listings that did not meet your Direct-seller, blocked-seller, per-card price, rating, or sales preferences${settings.onlyFavoriteSellers ? ', or were not from a favorite seller' : ''}.`);
     if (settings.budget !== 300 && plan.total > Number(settings.budget)) {
       notes.push(`Estimated total is ${formatPrice(plan.total - Number(settings.budget))} over your ${formatPrice(Number(settings.budget))} budget.`);
     }
